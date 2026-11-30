@@ -19,6 +19,7 @@ Various Claude files and skills
 | Skill | Purpose | Triggers |
 |---|---|---|
 | `plan-architecture` | Plans the structure of new software before any code is written: compares architectures, justifies each pattern, stress-tests the design, and records it as an overview and ADRs in the project's `docs/architecture/` | Automatically for new software or a major subsystem, or with `/plan-architecture` |
+| `prepare-commit` | Reviews uncommitted changes, runs the project's checks, groups the work into logical commits, and commits it unless something is blocking; never pushes | Only with `/prepare-commit` |
 
 ### Agents
 
