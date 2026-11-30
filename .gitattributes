@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Scripts must keep LF endings or their shebang lines break.
+*.sh text eol=lf
+*.py text eol=lf

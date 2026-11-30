@@ -1,0 +1,232 @@
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import lint_skills
+
+VALID_FRONTMATTER = "name: alpha\ndescription: Does things. Use when testing."
+
+
+class LintSkillsTest(unittest.TestCase):
+    def setUp(self):
+        temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        self.skills = Path(temporary_directory.name).resolve() / "skills"
+        self.skill = self.skills / "alpha"
+        self.skill.mkdir(parents=True)
+
+    def lint(self, frontmatter=VALID_FRONTMATTER, body="Instructions.\n"):
+        self.write(f"---\n{frontmatter}\n---\n{body}")
+        return [f"{f.severity} {f.message}" for f in lint_skills.lint_skill(self.skill)]
+
+    def write(self, content):
+        (self.skill / "SKILL.md").write_text(content, encoding="utf-8")
+
+    def assert_single(self, findings, severity, text):
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith(severity), findings)
+        self.assertIn(text, findings[0])
+
+    def assert_parse_error(self, text):
+        findings = lint_skills.lint_skill(self.skill)
+        self.assert_single([f"{f.severity} {f.message}" for f in findings], "ERROR", text)
+
+    def run_main(self, *arguments):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            exit_code = lint_skills.main(list(arguments), self.skills)
+        return exit_code, output.getvalue()
+
+    def test_valid_skill(self):
+        self.assertEqual(self.lint(), [])
+
+    def test_windows_line_endings(self):
+        content = f"---\n{VALID_FRONTMATTER}\n---\nBody\n".replace("\n", "\r\n")
+        (self.skill / "SKILL.md").write_bytes(content.encode())
+        self.assertEqual(lint_skills.lint_skill(self.skill), [])
+
+    def test_missing_skill_file(self):
+        self.assert_parse_error("not found")
+
+    def test_wrong_case_skill_file(self):
+        (self.skill / "skill.md").write_text("x", encoding="utf-8")
+        self.assert_parse_error("not found")
+
+    def test_not_utf8(self):
+        (self.skill / "SKILL.md").write_bytes(b"\xff\xfe")
+        self.assert_parse_error("cannot read")
+
+    def test_missing_and_unclosed_frontmatter(self):
+        for content in ("Just a body\n", "---\nname: alpha\n"):
+            with self.subTest(content):
+                self.write(content)
+                self.assert_parse_error("must start with frontmatter")
+
+    def test_invalid_yaml(self):
+        self.assert_single(self.lint("name: [alpha"), "ERROR", "invalid YAML")
+        self.assert_single(self.lint("date: 2026-13-45"), "ERROR", "invalid YAML")
+
+    def test_non_mapping_frontmatter(self):
+        self.assert_single(self.lint("- alpha"), "ERROR", "pairs")
+
+    def test_duplicate_keys(self):
+        self.assert_single(self.lint(VALID_FRONTMATTER + "\nname: alpha"), "ERROR", "duplicate key")
+        nested = VALID_FRONTMATTER + "\nmetadata:\n  a: 1\n  a: 2"
+        self.assert_single(self.lint(nested), "ERROR", "duplicate key")
+
+    def test_required_fields(self):
+        for value in ("", '""', "42"):
+            with self.subTest(value):
+                findings = self.lint(f"name: alpha\ndescription: {value}")
+                self.assert_single(findings, "ERROR", "'description'")
+        self.assert_single(self.lint("description: Use when testing."), "ERROR", "'name'")
+
+    def test_kebab_case(self):
+        for name in ("My_Skill", "a--b", "-a", "a-"):
+            with self.subTest(name):
+                findings = self.lint(f'name: "{name}"\ndescription: Use when testing.')
+                self.assertTrue(any("kebab-case" in finding for finding in findings))
+
+    def test_name_must_match_folder(self):
+        findings = self.lint("name: beta\ndescription: Use when testing.")
+        self.assert_single(findings, "ERROR", "match its folder")
+
+    def test_name_length_boundary(self):
+        for length, expected in ((64, 0), (65, 1)):
+            self.skill = self.skills / ("a" * length)
+            self.skill.mkdir()
+            findings = self.lint(f"name: {'a' * length}\ndescription: Use when testing.")
+            self.assertEqual(len(findings), expected, findings)
+
+    def test_reserved_name(self):
+        self.skill = self.skills / "synced"
+        self.skill.mkdir()
+        findings = self.lint("name: synced\ndescription: Use when testing.")
+        self.assert_single(findings, "ERROR", "reserved")
+
+    def test_description_length_boundary(self):
+        for length, expected in ((1024, 0), (1025, 1)):
+            description = "Use when ".ljust(length, "x")
+            findings = self.lint(f"name: alpha\ndescription: {description}")
+            self.assertEqual(len(findings), expected, findings)
+
+    def test_description_angle_brackets(self):
+        findings = self.lint("name: alpha\ndescription: Use when a <tag> appears.")
+        self.assert_single(findings, "ERROR", "angle brackets")
+
+    def test_missing_when_to_use(self):
+        frontmatter = "name: alpha\ndescription: Formats reports."
+        self.assert_single(self.lint(frontmatter), "WARNING", "when to use")
+        self.assertEqual(self.lint(frontmatter + "\nwhen_to_use: For reports"), [])
+
+    def test_unrecognized_key(self):
+        findings = self.lint(VALID_FRONTMATTER + "\ndescripton: typo")
+        self.assert_single(findings, "WARNING", "'descripton'")
+
+    def test_claude_code_key_is_recognized(self):
+        self.assertEqual(self.lint(VALID_FRONTMATTER + "\nuser-invocable: true"), [])
+
+    def test_empty_body(self):
+        self.assert_single(self.lint(body=" \n"), "ERROR", "body is empty")
+
+    def test_body_length_boundary(self):
+        self.assertEqual(self.lint(body="x\n" * 500), [])
+        self.assert_single(self.lint(body="x\n" * 501), "WARNING", "501 lines")
+
+    def test_nested_skill_file(self):
+        (self.skill / "nested").mkdir()
+        (self.skill / "nested" / "SKILL.md").touch()
+        self.assert_single(self.lint(), "ERROR", "nested SKILL.md")
+
+    def test_nested_skill_file_in_ignored_directory(self):
+        (self.skill / "node_modules").mkdir()
+        (self.skill / "node_modules" / "SKILL.md").touch()
+        self.assertEqual(self.lint(), [])
+
+    def test_broken_links(self):
+        for link in ("[a](no.md)", "![a](no.png)", "[a](<no file.md>)", "[a]: no.md", "[a](no.md 'T')"):
+            with self.subTest(link):
+                self.assert_single(self.lint(body=link), "ERROR", "missing file")
+
+    def test_valid_links(self):
+        (self.skill / "my file.md").touch()
+        (self.skill / "file(1).md").touch()
+        for link in (
+            "[a](my%20file.md#section)", "[a](<my file.md>)", "[a](file(1).md)", "[a](#section)",
+            "[a](https://example.com/x)", "[a](mailto:a@example.com)", "[a](//example.com)",
+        ):
+            with self.subTest(link):
+                self.assertEqual(self.lint(body=link), [])
+
+    def test_links_leaving_skill(self):
+        for link in ("[a](../other.md)", "[a](/etc/hosts)"):
+            with self.subTest(link):
+                self.assert_single(self.lint(body=link), "ERROR", "does not point into")
+
+    def test_links_to_sibling_skill(self):
+        sibling = self.skills / "beta"
+        sibling.mkdir()
+        (sibling / "SKILL.md").touch()
+        (sibling / "guide.md").touch()
+        self.assertEqual(self.lint(body="[a](../beta/SKILL.md) [b](../beta/guide.md)"), [])
+        self.assert_single(self.lint(body="[a](../beta/no.md)"), "ERROR", "missing file")
+
+    def test_links_to_non_skills_are_rejected(self):
+        (self.skills / "notes.md").touch()
+        (self.skills / "drafts").mkdir()
+        (self.skills / "drafts" / "x.md").touch()
+        for target in ("..", "../notes.md", "../drafts/x.md", "../absent/SKILL.md"):
+            with self.subTest(target):
+                self.assert_single(self.lint(body=f"[a]({target})"), "ERROR", "does not point into")
+
+    def test_symlink_leaving_skill(self):
+        (self.skill / "link.md").symlink_to(self.skills)
+        self.assert_single(self.lint(body="[a](link.md)"), "ERROR", "does not point into")
+
+    def test_links_in_code_are_ignored(self):
+        for body in ("`[a](no.md)`", "```\n[a](no.md)\n```", "````\n```\n[a](no.md)\n````", "~~~\n[a](no.md)\n~~~"):
+            with self.subTest(body):
+                self.assertEqual(self.lint(body=body), [])
+
+    def test_links_after_code_are_checked(self):
+        for code in ("```\ncode\n```", "```inline```"):
+            with self.subTest(code):
+                self.assert_single(self.lint(body=code + "\n[a](no.md)"), "ERROR", "missing file")
+
+    def test_all_problems_are_reported(self):
+        self.assertEqual(len(self.lint("name: Beta\ndescription: Formats.", "[a](no.md)")), 4)
+
+    def test_main_exit_codes(self):
+        self.lint()
+        self.assertEqual(self.run_main()[0], 0)
+        self.lint(VALID_FRONTMATTER + "\nextra: 1")
+        self.assertEqual(self.run_main()[0], 0)
+        self.assertEqual(self.run_main("--strict")[0], 1)
+        self.lint(body="")
+        exit_code, output = self.run_main()
+        self.assertEqual(exit_code, 1)
+        self.assertIn("1 skill checked: 1 error, 0 warnings", output)
+
+    def test_main_paths(self):
+        self.lint()
+        (self.skills / "broken").mkdir()
+        self.assertEqual(self.run_main()[0], 1)
+        self.assertEqual(self.run_main(str(self.skill))[0], 0)
+        self.assertEqual(self.run_main(str(self.skill / "SKILL.md"))[0], 0)
+        self.assertEqual(self.run_main(str(self.skills / "absent"))[0], 2)
+
+    def test_main_empty_and_missing_skills_directory(self):
+        self.skill.rmdir()
+        (self.skills / ".hidden").mkdir()
+        self.assertEqual(self.run_main()[0], 0)
+        (self.skills / ".hidden").rmdir()
+        self.skills.rmdir()
+        self.assertEqual(self.run_main()[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
