@@ -14,6 +14,8 @@ PURPLE=$'\033[35m'
 SEPARATOR=" │ "
 
 BAR_WIDTH=10
+# At or below this much context left, suggest saving a handoff before compaction.
+HANDOFF_HINT_THRESHOLD=20
 
 if [[ "${COLORTERM:-}" == truecolor || "${COLORTERM:-}" == 24bit ]]; then
   ORANGE=$'\033[38;2;255;140;0m'
@@ -111,6 +113,7 @@ render_context() {
   render_bar "$remaining" "$color"
   printf ' %s%d%% left%s' "$color" "$remaining" "$RESET"
   if (( remaining <= 10 )); then printf ' %s⚠%s' "$RED" "$RESET"; fi
+  if (( remaining <= HANDOFF_HINT_THRESHOLD )); then printf ' %s→ /handoff create%s' "$color" "$RESET"; fi
 
   if [[ "$model" == *[Cc]ontext* ]]; then return; fi
   if (( context_size >= 1000000 )); then

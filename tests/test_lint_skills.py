@@ -138,8 +138,8 @@ class LintSkillsTest(unittest.TestCase):
         self.assert_single(self.lint(body="x\n" * 501), "WARNING", "501 lines")
 
     def test_nested_skill_file(self):
-        (self.skill / "nested").mkdir()
-        (self.skill / "nested" / "SKILL.md").touch()
+        (self.skill / "commands").mkdir()
+        (self.skill / "commands" / "SKILL.md").touch()
         self.assert_single(self.lint(), "ERROR", "nested SKILL.md")
 
     def test_nested_skill_file_in_ignored_directory(self):
@@ -147,16 +147,44 @@ class LintSkillsTest(unittest.TestCase):
         (self.skill / "node_modules" / "SKILL.md").touch()
         self.assertEqual(self.lint(), [])
 
+    def test_layout_folders_are_accepted(self):
+        for folder, name in (("commands", "run.md"), ("scripts", "run.sh"), ("hooks", "start.sh"),
+                             ("templates", "doc.md"), ("scripts/lib", "util.py")):
+            (self.skill / folder).mkdir(parents=True, exist_ok=True)
+            (self.skill / folder / name).touch()
+        (self.skill / ".hidden").mkdir()
+        (self.skill / "node_modules").mkdir()
+        self.assertEqual(self.lint(), [])
+
+    def test_file_next_to_skill_file(self):
+        (self.skill / "notes.md").touch()
+        self.assert_single(self.lint(), "WARNING", "'notes.md' belongs in commands/")
+
+    def test_folder_outside_layout(self):
+        (self.skill / "docs").mkdir()
+        self.assert_single(self.lint(), "WARNING", "folder 'docs' is not part of the skill layout")
+
+    def test_script_outside_scripts_or_hooks(self):
+        (self.skill / "commands").mkdir()
+        (self.skill / "commands" / "run.py").touch()
+        self.assert_single(self.lint(), "WARNING", "script commands/run.py belongs in scripts/ or hooks/")
+
+    def test_script_next_to_skill_file_warns_once(self):
+        (self.skill / "run.sh").touch()
+        self.assert_single(self.lint(), "WARNING", "'run.sh' belongs in")
+
     def test_broken_links(self):
         for link in ("[a](no.md)", "![a](no.png)", "[a](<no file.md>)", "[a]: no.md", "[a](no.md 'T')"):
             with self.subTest(link):
                 self.assert_single(self.lint(body=link), "ERROR", "missing file")
 
     def test_valid_links(self):
-        (self.skill / "my file.md").touch()
-        (self.skill / "file(1).md").touch()
+        (self.skill / "templates").mkdir()
+        (self.skill / "templates" / "my file.md").touch()
+        (self.skill / "templates" / "file(1).md").touch()
         for link in (
-            "[a](my%20file.md#section)", "[a](<my file.md>)", "[a](file(1).md)", "[a](#section)",
+            "[a](templates/my%20file.md#section)", "[a](<templates/my file.md>)",
+            "[a](templates/file(1).md)", "[a](#section)",
             "[a](https://example.com/x)", "[a](mailto:a@example.com)", "[a](//example.com)",
         ):
             with self.subTest(link):
@@ -184,8 +212,9 @@ class LintSkillsTest(unittest.TestCase):
                 self.assert_single(self.lint(body=f"[a]({target})"), "ERROR", "does not point into")
 
     def test_symlink_leaving_skill(self):
-        (self.skill / "link.md").symlink_to(self.skills)
-        self.assert_single(self.lint(body="[a](link.md)"), "ERROR", "does not point into")
+        (self.skill / "templates").mkdir()
+        (self.skill / "templates" / "link.md").symlink_to(self.skills)
+        self.assert_single(self.lint(body="[a](templates/link.md)"), "ERROR", "does not point into")
 
     def test_links_in_code_are_ignored(self):
         for body in ("`[a](no.md)`", "```\n[a](no.md)\n```", "````\n```\n[a](no.md)\n````", "~~~\n[a](no.md)\n~~~"):

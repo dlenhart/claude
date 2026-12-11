@@ -123,7 +123,7 @@ Write to `docs/architecture/` in the project being planned:
 - `overview.md`: framing, scenarios, modules, diagram, data ownership, contracts, pattern ledger,
   stress results, testing seams, open questions
 - `decisions/NNNN-short-title.md`: one per hard-to-reverse decision, using the
-  [ADR template](adr-template.md)
+  [ADR template](templates/adr-template.md)
 
 Continue the existing numbering. Never rewrite an accepted ADR to change its decision; add a new one
 that supersedes it. If the project already keeps these documents elsewhere, follow the project.

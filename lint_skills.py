@@ -33,6 +33,10 @@ MAXIMUM_DESCRIPTION_LENGTH = 1024
 RECOMMENDED_BODY_LINES = 500
 RESERVED_NAMES = {"synced"}
 IGNORED_DIRECTORIES = {"node_modules", "__pycache__"}
+# The layout every skill follows; CLAUDE.md explains what goes in each folder.
+LAYOUT_DIRECTORIES = {"commands", "scripts", "hooks", "templates"}
+EXECUTABLE_DIRECTORIES = {"scripts", "hooks"}
+SCRIPT_SUFFIXES = {".sh", ".bash", ".zsh", ".py", ".rb", ".pl", ".js", ".mjs", ".ts"}
 KNOWN_KEYS = {
     # Agent Skills standard
     "name", "description", "license", "compatibility", "metadata", "allowed-tools",
@@ -205,6 +209,35 @@ def is_inside_sibling_skill(path, skill_directory):
     return bool(parts) and (skills_directory / parts[0] / SKILL_FILE_NAME).is_file()
 
 
+def is_ignored(relative_path):
+    return any(part in IGNORED_DIRECTORIES or part.startswith(".") for part in relative_path.parts)
+
+
+def check_layout(skill):
+    for path in sorted(skill.directory.iterdir()):
+        if path.name.startswith(".") or path.name in IGNORED_DIRECTORIES:
+            continue
+        if path.is_dir() and path.name not in LAYOUT_DIRECTORIES:
+            yield Finding(
+                WARNING,
+                f"folder '{path.name}' is not part of the skill layout "
+                f"({', '.join(sorted(LAYOUT_DIRECTORIES))})",
+            )
+        elif path.is_file() and path.name != SKILL_FILE_NAME:
+            yield Finding(
+                WARNING,
+                f"'{path.name}' belongs in commands/, scripts/, hooks/ or templates/, "
+                f"not next to {SKILL_FILE_NAME}",
+            )
+
+    for path in sorted(skill.directory.rglob("*")):
+        relative_path = path.relative_to(skill.directory)
+        if len(relative_path.parts) < 2 or is_ignored(relative_path) or not path.is_file():
+            continue
+        if path.suffix in SCRIPT_SUFFIXES and relative_path.parts[0] not in EXECUTABLE_DIRECTORIES:
+            yield Finding(WARNING, f"script {relative_path} belongs in scripts/ or hooks/")
+
+
 def check_links(skill):
     prose = remove_code(skill.body)
     matches = INLINE_LINK.findall(prose) + REFERENCE_LINK.findall(prose)
@@ -232,6 +265,7 @@ RULES = (
     check_known_keys,
     check_body,
     check_nested_skill_files,
+    check_layout,
     check_links,
 )
 

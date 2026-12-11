@@ -228,3 +228,123 @@ ln -s "$stubs/uname" "$test_root/bin/uname"
 grep -q 'Homebrew is required' "$test_root/output" || fail "expected a Homebrew message"
 assert_absent "$home/.claude"
 end
+
+# --- SessionStart hook ---
+
+with_hook_script() {
+  mkdir -p "$repository/skills/handoff/hooks"
+  mkdir -p "$repository/skills/handoff/scripts"
+  cp "$project_directory/skills/handoff/scripts/handoff.sh" "$repository/skills/handoff/scripts/"
+  cp "$project_directory/skills/handoff/hooks/session-start.sh" "$repository/skills/handoff/hooks/"
+  echo skill >"$repository/skills/handoff/SKILL.md"
+}
+hook_command_for() { printf "'%s'" "$(printf '%s' "$1/skills/handoff/hooks/session-start.sh" | sed "s/'/'\\\\''/g")"; }
+session_start_count() { jq '.hooks.SessionStart | length' "$settings"; }
+
+begin hook_registered_on_fresh_install
+with_hook_script
+assert_succeeds
+[[ "$(session_start_count)" == 1 ]] || fail "expected one SessionStart entry"
+[[ "$(jq -r '.hooks.SessionStart[0].matcher' "$settings")" == "startup|clear|compact" ]] || fail "wrong matcher"
+[[ "$(jq -r '.hooks.SessionStart[0].hooks[0].timeout' "$settings")" == 10 ]] || fail "missing timeout"
+[[ "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$settings")" == "$(hook_command_for "$repository")" ]] ||
+  fail "wrong command: $(jq -r '.hooks.SessionStart[0].hooks[0].command' "$settings")"
+grep -q 'SET .*(SessionStart hook)' "$test_root/output" || fail "expected SET line"
+end
+
+begin hook_skipped_without_script
+assert_succeeds
+jq -e '.hooks == null' "$settings" >/dev/null || fail "hooks should be absent"
+grep -q '^SKIPPED .*session-start.sh (missing or not executable)' "$test_root/output" || fail "expected SKIPPED line"
+end
+
+begin hook_rerun_changes_nothing
+with_hook_script
+mkdir "$home/.claude"
+echo '{}' >"$settings"
+assert_succeeds
+cp "$settings" "$test_root/original"
+assert_succeeds
+cmp -s "$settings" "$test_root/original" || fail "settings changed"
+[[ "$(count_backups)" == 1 ]] || fail "expected one backup"
+grep -q '^OK .*(SessionStart hook)' "$test_root/output" || fail "expected OK line"
+end
+
+begin other_hooks_are_kept
+with_hook_script
+mkdir "$home/.claude"
+echo '{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo hi"}]}],"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}' >"$settings"
+assert_succeeds
+[[ "$(session_start_count)" == 2 ]] || fail "expected two SessionStart entries"
+[[ "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$settings")" == "echo hi" ]] || fail "existing hook changed"
+[[ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$settings")" == "true" ]] || fail "Stop hook changed"
+end
+
+begin one_backup_for_both_changes
+with_hook_script
+mkdir "$home/.claude"
+echo '{"theme":"dark"}' >"$settings"
+assert_succeeds
+[[ "$(count_backups)" == 1 ]] || fail "expected exactly one backup"
+jq -e '.statusLine and .hooks.SessionStart and .theme == "dark"' "$settings" >/dev/null || fail "missing settings"
+end
+
+begin only_missing_part_added
+assert_succeeds
+with_hook_script
+cp "$settings" "$test_root/before"
+assert_succeeds
+[[ "$(jq -cS .statusLine "$settings")" == "$(jq -cS .statusLine "$test_root/before")" ]] || fail "statusLine changed"
+[[ "$(session_start_count)" == 1 ]] || fail "hook not added"
+[[ "$(count_backups)" == 1 ]] || fail "expected one backup"
+grep -q '^OK .*(statusLine)' "$test_root/output" || fail "expected statusLine OK"
+end
+
+begin registered_hook_command_runs
+mv "$test_root/$current_test/my repo" "$test_root/$current_test/it's a repo"
+repository="$test_root/$current_test/it's a repo"
+with_hook_script
+assert_succeeds
+project="$test_root/$current_test/project"
+mkdir -p "$project"
+printf -- '---\ntitle: Quoted path\nstatus: done\n---\nbody\n' |
+  (cd "$project" && HOME="$home" "$repository/skills/handoff/scripts/handoff.sh" save >/dev/null) || fail "save failed"
+code=0
+output="$(jq -n --arg cwd "$project" '{cwd: $cwd}' |
+  HOME="$home" sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$settings")")" || code=$?
+[[ "$code" == 0 ]] || fail "hook exited $code"
+[[ "$(jq -r .systemMessage <<<"$output")" == "This project has 1 saved handoff(s). Newest: Quoted path"* ]] ||
+  fail "unexpected output: $output"
+end
+
+for contents in '{"hooks":[]}' '{"hooks":{"SessionStart":{}}}'; do
+  begin "unexpected_hooks_shape_changes_nothing_$(printf '%s' "$contents" | cksum | cut -d' ' -f1)"
+  with_hook_script
+  mkdir "$home/.claude"
+  printf '%s' "$contents" >"$settings"
+  assert_fails
+  [[ "$(cat "$settings")" == "$contents" ]] || fail "settings changed"
+  grep -q 'unexpected hooks' "$test_root/output" || fail "expected hooks message"
+  end
+done
+
+begin outdated_hook_gets_timeout_in_place
+with_hook_script
+assert_succeeds
+jq '.hooks.SessionStart[0].hooks[0] |= del(.timeout)' "$settings" >"$test_root/old"
+cp "$test_root/old" "$settings"
+assert_succeeds
+[[ "$(session_start_count)" == 1 ]] || fail "duplicated the hook"
+[[ "$(jq -r '.hooks.SessionStart[0].hooks[0].timeout' "$settings")" == 10 ]] || fail "timeout not added"
+end
+
+begin statusline_added_when_only_hook_present
+with_hook_script
+assert_succeeds
+jq 'del(.statusLine)' "$settings" >"$test_root/hook-only"
+cp "$test_root/hook-only" "$settings"
+assert_succeeds
+jq -e '.statusLine' "$settings" >/dev/null || fail "statusLine not added"
+[[ "$(session_start_count)" == 1 ]] || fail "hook changed"
+[[ "$(count_backups)" == 1 ]] || fail "expected one backup"
+end
