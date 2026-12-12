@@ -194,26 +194,3 @@ for expectation in "0:██████████" "1:███████�
   assert_has "│ ${expectation#*:} "
 done
 end
-
-context_json() { jq -n --argjson used "$1" '{context_window: {used_percentage: $used}}'; }
-
-begin handoff_hint_absent_above_threshold
-render "$(context_json 79)"
-assert_has "21% left"
-assert_lacks "/handoff create"
-end
-
-begin handoff_hint_at_threshold
-render "$(context_json 80)"
-assert_has "20% left → /handoff create"
-end
-
-begin handoff_hint_with_warning
-render "$(context_json 95)"
-assert_has "5% left ⚠ → /handoff create"
-end
-
-begin handoff_hint_at_zero
-render "$(context_json 100)"
-assert_has "0% left ⚠ → /handoff create"
-end

@@ -1,5 +1,7 @@
 # Handoff Skill: Design
 
+> **Historical (2026-12-12):** The handoff skill was removed from this repo and rebuilt as the separate Redrover plugin. Kept for history; nothing described here ships from this repo anymore.
+
 Date: 2026-12-11
 Status: Approved 2026-12-11
 

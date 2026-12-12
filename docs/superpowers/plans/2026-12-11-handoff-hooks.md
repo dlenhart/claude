@@ -1,5 +1,7 @@
 # Handoff Reminders Implementation Plan
 
+> **Historical (2026-12-12):** The handoff skill was removed from this repo and rebuilt as the separate Redrover plugin. Kept for history; nothing described here ships from this repo anymore.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (chosen for the previous plan) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A SessionStart hook that mentions saved handoffs, registered by `install.sh`, and a statusline hint to run `/handoff create` when the context window is low.
