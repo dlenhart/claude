@@ -112,6 +112,7 @@ render_context() {
   printf ' %s%d%% left%s' "$color" "$remaining" "$RESET"
   if (( remaining <= 10 )); then printf ' %s⚠%s' "$RED" "$RESET"; fi
 
+  # Names such as "Opus 5.5 (1M context)" already state the window size.
   if [[ "$model" == *[Cc]ontext* ]]; then return; fi
   if (( context_size >= 1000000 )); then
     printf ' %s%dM%s' "$GRAY" $(( context_size / 1000000 )) "$RESET"
