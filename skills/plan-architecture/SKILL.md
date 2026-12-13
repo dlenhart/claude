@@ -14,10 +14,10 @@ Follow the user's CLAUDE.md throughout. It outranks anything here.
 
 - **Requirements come first.** If what to build is still unclear, settle that before starting,
   using `superpowers:brainstorming` when it is available.
-- **This skill owns the structure.** Inside a brainstorming session, steps 3 to 7 stand in for its
+- **This skill owns the structure.** Inside a brainstorming session, steps 3 to 8 stand in for its
   comparison of approaches and its design document. Do not produce a second set.
 - **Planning comes after.** Hand off to `superpowers:writing-plans`, when available, only once the
-  user approves in step 9. Plan tests after implementation unless the user's rules say otherwise.
+  user approves in step 9.
 
 ## Choose the size
 
@@ -25,7 +25,7 @@ Propose one, say why, and let the user override it.
 
 | Size | Fits | Output |
 |---|---|---|
-| **Compact** | One deployable, few modules, little that is hard to undo | One-page overview; an ADR only for a hard-to-reverse decision |
+| **Compact** | One deployable, few modules, little that is hard to undo | One-page overview; ADRs only for commitments others depend on, such as stored data formats, public interfaces, or the platform |
 | **Full** | Several modules or deployables, shared data, or a long expected life | Overview plus an ADR for every hard-to-reverse decision |
 
 Every step applies to both sizes. A compact plan answers each in a few lines. Move up a size if the
@@ -116,7 +116,18 @@ defect in the design.
 Return to step 4 if a scenario fails, a change spreads further than its size warrants, or a cycle
 appears. If the chosen architecture itself cannot pass, stop and discuss it before switching.
 
-## 7. Record the decisions
+## 7. Mark the testing seams
+
+Plan where each part is verified, for the overview:
+
+| Part | Verified by | Seam that makes it possible |
+|---|---|---|
+
+Core logic should be unit testable on the host with no network, database, or interface running. Use
+integration tests where behavior lives in the interaction. List what the user verifies by hand, with
+the steps. Core logic with no seam is a reason to return to step 4.
+
+## 8. Record the decisions
 
 Write to `docs/architecture/` in the project being planned:
 
@@ -129,17 +140,6 @@ Continue the existing numbering. Never rewrite an accepted ADR to change its dec
 that supersedes it. If the project already keeps these documents elsewhere, follow the project.
 
 Leave committing to the user.
-
-## 8. Mark the testing seams
-
-Add to the overview:
-
-| Part | Verified by | Seam that makes it possible |
-|---|---|---|
-
-Core logic should be unit testable on the host with no network, database, or interface running. Use
-integration tests where behavior lives in the interaction. List what the user verifies by hand, with
-the steps. Core logic with no seam is a reason to return to step 4.
 
 ## 9. Stop for approval
 
