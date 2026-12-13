@@ -363,14 +363,17 @@ class LintSkillsTest(unittest.TestCase):
         self.lint_agent(VALID_AGENT_FRONTMATTER.replace("name: reviewer", "name: diff-reviewer"))
         (self.skill / "commands").mkdir()
         (self.skill / "commands" / "run.md").write_text(
-            "Then dispatch the `diff-reviewer` agent and `beta`.\n", encoding="utf-8"
-        )
-        sibling = self.skills / "beta"
-        sibling.mkdir()
-        (sibling / "SKILL.md").write_text(
-            "---\nname: beta\ndescription: Use when testing.\n---\nBody\n", encoding="utf-8"
+            "Then dispatch the `diff-reviewer` agent and `beta-skill`.\n", encoding="utf-8"
         )
         self.lint()
+        exit_code, output = self.run_main("--strict")
+        self.assertEqual(exit_code, 1)
+        self.assertIn("'beta-skill' reads as an agent", output)
+        sibling = self.skills / "beta-skill"
+        sibling.mkdir()
+        (sibling / "SKILL.md").write_text(
+            "---\nname: beta-skill\ndescription: Use when testing.\n---\nBody\n", encoding="utf-8"
+        )
         exit_code, output = self.run_main("--strict")
         self.assertEqual(exit_code, 0, output)
 
