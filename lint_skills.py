@@ -35,8 +35,7 @@ RECOMMENDED_BODY_LINES = 500
 RESERVED_NAMES = {"synced"}
 IGNORED_DIRECTORIES = {"node_modules", "__pycache__"}
 # The layout every skill follows; CLAUDE.md explains what goes in each folder.
-LAYOUT_DIRECTORIES = {"commands", "scripts", "hooks", "templates"}
-EXECUTABLE_DIRECTORIES = {"scripts", "hooks"}
+LAYOUT_DIRECTORIES = {"commands", "scripts", "templates"}
 SCRIPT_SUFFIXES = {".sh", ".bash", ".zsh", ".py", ".rb", ".pl", ".js", ".mjs", ".ts"}
 KNOWN_KEYS = {
     # Agent Skills standard
@@ -51,8 +50,20 @@ KNOWN_AGENT_KEYS = {
     "hooks", "mcpServers", "memory", "color", "effort", "maxTurns", "isolation", "background",
     "initialPrompt",
 }
+# Model and tool names change between Claude Code releases, so an unknown one is a warning,
+# not an error: it is usually a typo, but can be a name newer than these lists.
+KNOWN_AGENT_MODELS = {"opus", "sonnet", "haiku", "fable", "inherit"}
+FULL_MODEL_ID = re.compile(r"claude-[a-z0-9.-]+")
+KNOWN_AGENT_TOOLS = {
+    "Agent", "AskUserQuestion", "Bash", "Edit", "Glob", "Grep", "LSP", "Monitor", "MultiEdit",
+    "NotebookEdit", "Read", "Skill", "Task", "TodoWrite", "WebFetch", "WebSearch", "Write",
+}
+MCP_TOOL_PREFIX = "mcp__"
 
 KEBAB_CASE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+# Agent names are hyphenated kebab-case in backticks, e.g. `diff-reviewer`.
+BACKTICKED_NAME = re.compile(r"`([a-z0-9]+(?:-[a-z0-9]+)+)`")
+MENTIONS_AGENT = re.compile(r"\bagents?\b", re.IGNORECASE)
 WHEN_TO_USE = re.compile(
     r"\b(when|whenever|triggers?|use (this|it|for|if|before|after|to))\b", re.IGNORECASE
 )
@@ -109,6 +120,16 @@ class Agent:
     @property
     def name_source(self):
         return f"its file name '{self.path.name}'"
+
+
+@dataclass(frozen=True)
+class Catalog:
+    """What exists across the repo, for rules that check one definition against the others."""
+
+    skill_names: frozenset
+    agent_names: frozenset
+    # Every skill's Markdown outside fenced code, used to see which agents a skill dispatches.
+    skill_prose: str
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -239,6 +260,11 @@ def check_nested_skill_files(skill):
 
 def remove_code(markdown):
     """Drops code so example links inside it are not checked."""
+    return INLINE_CODE.sub("", remove_fenced_code(markdown))
+
+
+def remove_fenced_code(markdown):
+    """Drops fenced code blocks but keeps inline code, which names agents in prose."""
     prose_lines = []
     open_fence = None
     for line in markdown.splitlines():
@@ -255,7 +281,7 @@ def remove_code(markdown):
             continue
         if fence and fence[1].startswith(open_fence) and not fence[2].strip():
             open_fence = None
-    return INLINE_CODE.sub("", "\n".join(prose_lines))
+    return "\n".join(prose_lines)
 
 
 def is_inside_sibling_skill(path, skill_directory):
@@ -284,7 +310,7 @@ def check_layout(skill):
         elif path.is_file() and path.name != SKILL_FILE_NAME:
             yield Finding(
                 WARNING,
-                f"'{path.name}' belongs in commands/, scripts/, hooks/ or templates/, "
+                f"'{path.name}' belongs in commands/, scripts/ or templates/, "
                 f"not next to {SKILL_FILE_NAME}",
             )
 
@@ -292,8 +318,8 @@ def check_layout(skill):
         relative_path = path.relative_to(skill.directory)
         if len(relative_path.parts) < 2 or is_ignored(relative_path) or not path.is_file():
             continue
-        if path.suffix in SCRIPT_SUFFIXES and relative_path.parts[0] not in EXECUTABLE_DIRECTORIES:
-            yield Finding(WARNING, f"script {relative_path} belongs in scripts/ or hooks/")
+        if path.suffix in SCRIPT_SUFFIXES and relative_path.parts[0] != "scripts":
+            yield Finding(WARNING, f"script {relative_path} belongs in scripts/")
 
 
 def check_links(skill):
@@ -315,6 +341,70 @@ def check_links(skill):
             yield Finding(ERROR, f"links to missing file {target}")
 
 
+def read_tool_names(agent):
+    value = agent.frontmatter.get("tools")
+    if isinstance(value, list):
+        return [item.strip() for item in value if isinstance(item, str)]
+    if not isinstance(value, str):
+        return []
+    # Split on commas outside parentheses, so "Bash(git add, git commit)" stays one tool.
+    return [item.strip() for item in re.split(r",(?![^()]*\))", value) if item.strip()]
+
+
+def check_agent_model(agent):
+    model = read_text_field(agent, "model")
+    if model and model not in KNOWN_AGENT_MODELS and not FULL_MODEL_ID.fullmatch(model):
+        yield Finding(
+            WARNING,
+            f"model '{model}' is not a known alias ({', '.join(sorted(KNOWN_AGENT_MODELS))}) "
+            "or a full model id",
+        )
+
+
+def check_agent_tools(agent):
+    for tool in read_tool_names(agent):
+        base_name = tool.split("(", 1)[0].strip()
+        if base_name in KNOWN_AGENT_TOOLS or base_name.startswith(MCP_TOOL_PREFIX):
+            continue
+        yield Finding(WARNING, f"tool '{tool}' is not a known tool name")
+
+
+def read_skill_prose(skill_directory):
+    """Returns a skill's SKILL.md and commands/ Markdown, without fenced code."""
+    paths = [skill_directory / SKILL_FILE_NAME]
+    commands_directory = skill_directory / "commands"
+    if commands_directory.is_dir():
+        paths += sorted(commands_directory.rglob("*.md"))
+    return "\n\n".join(
+        remove_fenced_code(path.read_text(encoding="utf-8", errors="replace"))
+        for path in paths if path.is_file()
+    )
+
+
+def check_agent_references(skill, catalog):
+    """A skill that names a missing agent only fails when it runs, so catch the name here.
+
+    A backticked, hyphenated name in a paragraph that mentions agents is taken to be an agent.
+    That is a heuristic, so a miss is a warning.
+    """
+    known_names = catalog.agent_names | catalog.skill_names
+    paragraphs = re.split(r"\n[ \t]*\n", read_skill_prose(skill.directory))
+    mentioned_names = (
+        name
+        for paragraph in paragraphs if MENTIONS_AGENT.search(paragraph)
+        for name in BACKTICKED_NAME.findall(paragraph)
+    )
+    for name in dict.fromkeys(mentioned_names):
+        if name not in known_names:
+            yield Finding(WARNING, f"'{name}' reads as an agent, but agents/{name}.md does not exist")
+
+
+def check_agent_is_dispatched(agent, catalog):
+    """CLAUDE.md puts a skill in front of every agent; an agent no skill names is unreachable."""
+    if f"`{agent.expected_name}`" not in catalog.skill_prose:
+        yield Finding(WARNING, "no skill names it in backticks, so no skill dispatches it")
+
+
 # Strategy pattern: each rule takes a Skill or Agent and yields Findings. Register new rules here.
 SKILL_RULES = (
     check_required_fields,
@@ -333,25 +423,42 @@ AGENT_RULES = (
     check_description,
     check_known_keys,
     check_body,
+    check_agent_model,
+    check_agent_tools,
 )
+# Rules that also take the Catalog, to check a definition against the rest of the repo.
+SKILL_CATALOG_RULES = (check_agent_references,)
+AGENT_CATALOG_RULES = (check_agent_is_dispatched,)
 
 
-def lint_definition(parse, rules, path):
+def lint_definition(parse, rules, path, catalog=None, catalog_rules=()):
     try:
         definition = parse(path)
     except DefinitionParseError as error:
         return [Finding(ERROR, str(error))]
-    return [finding for rule in rules for finding in rule(definition)]
+    findings = [finding for rule in rules for finding in rule(definition)]
+    if catalog is not None:
+        findings += [finding for rule in catalog_rules for finding in rule(definition, catalog)]
+    return findings
 
 
-def lint_skill(directory):
-    """Returns every Finding for one skill directory."""
-    return lint_definition(parse_skill, SKILL_RULES, directory)
+def lint_skill(directory, catalog=None):
+    """Returns every Finding for one skill directory; cross-repo rules run only with a Catalog."""
+    return lint_definition(parse_skill, SKILL_RULES, directory, catalog, SKILL_CATALOG_RULES)
 
 
-def lint_agent(path):
-    """Returns every Finding for one agent file."""
-    return lint_definition(parse_agent, AGENT_RULES, path)
+def lint_agent(path, catalog=None):
+    """Returns every Finding for one agent file; cross-repo rules run only with a Catalog."""
+    return lint_definition(parse_agent, AGENT_RULES, path, catalog, AGENT_CATALOG_RULES)
+
+
+def build_catalog(skills_directory, agents_directory):
+    skill_directories = find_skill_directories(skills_directory)
+    return Catalog(
+        skill_names=frozenset(directory.name for directory in skill_directories),
+        agent_names=frozenset(path.stem for path in find_agent_files(agents_directory)),
+        skill_prose="\n\n".join(read_skill_prose(directory) for directory in skill_directories),
+    )
 
 
 def find_skill_directories(skills_directory):
@@ -416,6 +523,8 @@ def main(
 
     try:
         targets = collect_targets(options.paths, skills_directory, agents_directory)
+        # Built from the whole repo even when only some paths are linted.
+        catalog = build_catalog(skills_directory, agents_directory)
     except OSError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
@@ -423,9 +532,9 @@ def main(
     all_findings = []
     for kind, path in targets:
         if kind == "skill":
-            findings, shown_path = lint_skill(path), path / SKILL_FILE_NAME
+            findings, shown_path = lint_skill(path, catalog), path / SKILL_FILE_NAME
         else:
-            findings, shown_path = lint_agent(path), path
+            findings, shown_path = lint_agent(path, catalog), path
         all_findings += findings
         if not findings:
             continue

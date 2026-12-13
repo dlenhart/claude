@@ -1,5 +1,6 @@
 # claude
-Various Claude files and skills
+Claude Code configuration: global instructions, skills, subagents, and a statusline, with the
+tooling to install, lint, and test them.
 
 ## What this repo ships
 
@@ -10,10 +11,9 @@ Various Claude files and skills
 | `agents/` | Subagents, each linked to `~/.claude/agents/<name>.md` |
 | `statusline/` | Claude Code statusline, enabled through `~/.claude/settings.json` |
 | `install.sh` | Creates the links above, enables the statusline, and installs the font on macOS |
-| `lint_skills.py` | Validates the skills and agents |
+| `lint_skills.py` | Validates the skills and agents, and the references between them |
 | `requirements-dev.txt` | Python dependencies for the linter |
-| `tests/` | Tests for the installer, linter and statusline |
-| `docs/` | Design specs and implementation plans; not installed |
+| `tests/` | Tests for the installer, linter and statusline, and `run_all.sh` to run everything |
 | `CLAUDE.md` | Instructions for working in this repo; not installed globally |
 
 ### Skills
@@ -27,12 +27,13 @@ Various Claude files and skills
 ### Agents
 
 Subagents run in their own context with only the tools and model their frontmatter names. You do
-not invoke them directly: a skill dispatches them, or you ask Claude to use one by name.
+not invoke them directly: a skill dispatches each one, and an agent you want to start by hand gets a
+thin skill in front of it.
 
 | Agent | Tools | Model | Purpose | Dispatched by |
 |---|---|---|---|---|
 | `diff-reviewer` | Read, Grep, Glob | opus | Reviews a diff, tries to disprove each suspicion, and returns findings tiered WILL BREAK, WILL COST, WILL ROT, and NIT, with a `SHIP` / `SHIP WITH FIXES` / `DO NOT SHIP` verdict | `prepare-commit` |
-| `docs-drift-checker` | Read, Grep, Glob | haiku | Reports documentation the diff left stale, missing, or wrong, and the CLAUDE.md rule that requires it, if any; never edits or invents commands | `prepare-commit` |
+| `docs-drift-checker` | Read, Grep, Glob | sonnet | Reports documentation the diff left stale, missing, or wrong, and the CLAUDE.md rule that requires it, if any; never edits or invents commands | `prepare-commit` |
 | `architecture-reviewer` | Read, Grep, Glob | opus | Inventories every unit in scope, maps responsibilities and dependencies, and reports layering, boundary, and pattern findings checked on disk | `review-architecture` |
 
 The agents' review techniques are adapted from
@@ -87,8 +88,9 @@ under the MIT license in `statusline/LICENSE`.
 2. Put everything else in the layout folders, creating only the ones the skill needs:
    - `commands/`: subcommand flows
    - `scripts/`: executables
-   - `hooks/`: Claude Code hook scripts
    - `templates/`: files the skill fills in
+
+   There is no `hooks/` folder: `install.sh` does not register hooks.
 
    See [CLAUDE.md](CLAUDE.md#skill-layout) for the rules.
 3. Run `./lint_skills.py`.
@@ -100,7 +102,8 @@ under the MIT license in `statusline/LICENSE`.
 1. Create `agents/<name>.md`, with `name`, `description`, `tools`, and `model` in its frontmatter.
    The linter requires `tools` and `model`, so no agent gets every tool or inherits a model by
    accident. Give reviewers read-only tools.
-2. Have a skill dispatch it, or put a thin skill in front of it to give it a slash command.
+2. Have a skill dispatch it, naming it in backticks (`` `my-agent` ``), or put a thin skill in front
+   of it to give it a slash command. The linter warns about an agent that no skill names.
 3. Run `./lint_skills.py`.
 4. Run `./install.sh`.
 5. Add the agent to the [Agents](#agents) section above.
@@ -120,11 +123,27 @@ python3 -m pip install -r requirements-dev.txt
 Exits with 0 if everything passes, 1 if problems are found, and 2 if the linter cannot run.
 Skills may link to files in other skills, but not to anything else outside their own folder.
 The linter also warns when a skill strays from the layout: a file at the skill root other than
-`SKILL.md`, a folder other than `commands/`, `scripts/`, `hooks/` or `templates/`, or a script outside
-`scripts/` or `hooks/`. Agents are checked for their required frontmatter, a name that matches the
-file name, a description that says when to use them, and a body.
+`SKILL.md`, a folder other than `commands/`, `scripts/` or `templates/`, or a script outside
+`scripts/`. Agents are checked for their required frontmatter, a name that matches the file name, a
+description that says when to use them, and a body, and warned about a `model` that is not a known
+alias (`opus`, `sonnet`, `haiku`, `fable`, `inherit`) or a full `claude-` model id, or a tool name it
+does not know (MCP tools, starting `mcp__`, are accepted).
+
+References between skills and agents are checked across the whole repo, even when you lint one
+path. Both are warnings:
+
+- **An agent no skill dispatches:** no `SKILL.md` or `commands/` file names it in backticks.
+- **A skill naming a missing agent:** a paragraph that mentions agents has a hyphenated name in
+  backticks that is neither an agent nor a skill. This is a heuristic, so a skill can name an agent
+  in a way it misses.
 
 ## Run the tests
+
+```
+bash tests/run_all.sh             # strict lint plus every suite; reports every failure
+```
+
+Or one suite at a time:
 
 ```
 bash tests/test_install.sh

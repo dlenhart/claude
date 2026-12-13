@@ -2,7 +2,7 @@
 name: docs-drift-checker
 description: Checks whether a change left the project's documentation stale or incomplete, such as a README the project requires to be updated with every change. Use when a skill such as prepare-commit dispatches it with a diff and the repository root. Reports only; never edits.
 tools: Read, Grep, Glob
-model: haiku
+model: sonnet
 ---
 
 # Docs Drift Checker
@@ -22,7 +22,8 @@ If the diff is missing or empty, return `STATUS: NOT CHECKED` and the reason, an
 
 1. **Find the rules.** Read `CLAUDE.md` at the repository root. Note every rule that requires
    documentation to change with the code, with its `path:line`. If there is none, the rule is
-   `none`.
+   `none`. Do not read `~/.claude/CLAUDE.md`: documentation rules belong to the project, and a
+   global rule would make every project's commits depend on one machine's settings.
 2. **Find the documents.** Check `README.md` at the root, any document a rule from step 1 names,
    and any Markdown file the diff itself changes. Check no other files.
 3. **List the facts the diff changes** that a reader of the documents could see:
@@ -43,7 +44,7 @@ Return exactly this, with `None` under an empty section:
 
 ```
 STATUS: IN SYNC | DRIFT
-RULE: <path:line of the rule requiring documentation updates> | none
+RULE: <path:line of each rule requiring documentation updates, comma-separated> | none
 
 ## Findings
 - `doc_path:line` — STALE | MISSING | WRONG — what the document says or lacks — source: `path:line` in the diff — suggested text: <only from verbatim facts, or "none">

@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Keeps a __pycache__ folder out of the repo root.
+sys.dont_write_bytecode = True
 import lint_skills
 
 VALID_FRONTMATTER = "name: alpha\ndescription: Does things. Use when testing."
@@ -159,7 +161,7 @@ class LintSkillsTest(unittest.TestCase):
         self.assertEqual(self.lint(), [])
 
     def test_layout_folders_are_accepted(self):
-        for folder, name in (("commands", "run.md"), ("scripts", "run.sh"), ("hooks", "start.sh"),
+        for folder, name in (("commands", "run.md"), ("scripts", "run.sh"),
                              ("templates", "doc.md"), ("scripts/lib", "util.py")):
             (self.skill / folder).mkdir(parents=True, exist_ok=True)
             (self.skill / folder / name).touch()
@@ -172,13 +174,18 @@ class LintSkillsTest(unittest.TestCase):
         self.assert_single(self.lint(), "WARNING", "'notes.md' belongs in commands/")
 
     def test_folder_outside_layout(self):
-        (self.skill / "docs").mkdir()
-        self.assert_single(self.lint(), "WARNING", "folder 'docs' is not part of the skill layout")
+        for folder in ("docs", "hooks"):
+            with self.subTest(folder):
+                (self.skill / folder).mkdir()
+                self.assert_single(
+                    self.lint(), "WARNING", f"folder '{folder}' is not part of the skill layout"
+                )
+                (self.skill / folder).rmdir()
 
-    def test_script_outside_scripts_or_hooks(self):
+    def test_script_outside_scripts(self):
         (self.skill / "commands").mkdir()
         (self.skill / "commands" / "run.py").touch()
-        self.assert_single(self.lint(), "WARNING", "script commands/run.py belongs in scripts/ or hooks/")
+        self.assert_single(self.lint(), "WARNING", "script commands/run.py belongs in scripts/")
 
     def test_script_next_to_skill_file_warns_once(self):
         (self.skill / "run.sh").touch()
@@ -323,6 +330,63 @@ class LintSkillsTest(unittest.TestCase):
         self.agents.touch()
         self.assertEqual(self.run_main()[0], 2)
 
+
+    def test_agent_model(self):
+        for model in ("opus", "inherit", "claude-sonnet-5-5"):
+            with self.subTest(model):
+                frontmatter = VALID_AGENT_FRONTMATTER.replace("model: haiku", f"model: {model}")
+                self.assertEqual(self.lint_agent(frontmatter), [])
+        frontmatter = VALID_AGENT_FRONTMATTER.replace("model: haiku", "model: opsu")
+        self.assert_single(self.lint_agent(frontmatter), "WARNING", "model 'opsu'")
+
+    def test_agent_tools(self):
+        for tools in ("Read, Grep, Bash(git add, git commit)", "[Read, mcp__server__tool]"):
+            with self.subTest(tools):
+                frontmatter = VALID_AGENT_FRONTMATTER.replace("tools: Read, Grep", f"tools: {tools}")
+                self.assertEqual(self.lint_agent(frontmatter), [])
+        frontmatter = VALID_AGENT_FRONTMATTER.replace("tools: Read, Grep", "tools: Reed, Grep")
+        self.assert_single(self.lint_agent(frontmatter), "WARNING", "tool 'Reed'")
+
+    def test_skill_naming_a_missing_agent(self):
+        self.lint_agent()
+        self.lint(body="Dispatch the `reviewer` agent.\n")
+        self.assertEqual(self.run_main()[0], 0)
+        body = "Dispatch the `code-reviewer` agent.\n\nRun `git-status` first.\n"
+        self.lint(body=body)
+        exit_code, output = self.run_main("--strict")
+        self.assertEqual(exit_code, 1)
+        self.assertIn("'code-reviewer' reads as an agent", output)
+        self.assertNotIn("git-status", output)
+
+    def test_agent_names_in_commands_and_sibling_skills_count(self):
+        self.agent = self.agents / "diff-reviewer.md"
+        self.lint_agent(VALID_AGENT_FRONTMATTER.replace("name: reviewer", "name: diff-reviewer"))
+        (self.skill / "commands").mkdir()
+        (self.skill / "commands" / "run.md").write_text(
+            "Then dispatch the `diff-reviewer` agent and `beta`.\n", encoding="utf-8"
+        )
+        sibling = self.skills / "beta"
+        sibling.mkdir()
+        (sibling / "SKILL.md").write_text(
+            "---\nname: beta\ndescription: Use when testing.\n---\nBody\n", encoding="utf-8"
+        )
+        self.lint()
+        exit_code, output = self.run_main("--strict")
+        self.assertEqual(exit_code, 0, output)
+
+    def test_agent_no_skill_dispatches(self):
+        self.lint()
+        self.lint_agent()
+        exit_code, output = self.run_main("--strict")
+        self.assertEqual(exit_code, 1)
+        self.assertIn("no skill names it", output)
+        self.lint(body="```\nDispatch `reviewer`.\n```\n")
+        self.assertEqual(self.run_main("--strict")[0], 1)
+        self.lint(body="Dispatch `reviewer`.\n")
+        self.assertEqual(self.run_main("--strict")[0], 0)
+
+    def test_cross_repository_rules_need_a_catalog(self):
+        self.assertEqual(self.lint(body="Dispatch the `missing-agent` agent.\n"), [])
 
 if __name__ == "__main__":
     unittest.main()
