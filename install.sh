@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Symlinks this repo's home/CLAUDE.md and skills into ~/.claude, points the
+# Symlinks this repo's home/CLAUDE.md, skills and agents into ~/.claude, points the
 # statusLine setting at this repo's statusline, and installs a Nerd Font on macOS.
 # Safe to rerun.
 #
@@ -11,6 +11,8 @@ repository_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 skills_source_directory="$repository_directory/skills"
 claude_directory="$HOME/.claude"
 skills_target_directory="$claude_directory/skills"
+agents_source_directory="$repository_directory/agents"
+agents_target_directory="$claude_directory/agents"
 statusline_script="$repository_directory/statusline/statusline.sh"
 settings_file="$claude_directory/settings.json"
 font_cask="font-jetbrains-mono-nerd-font"
@@ -30,7 +32,7 @@ add_link() {
 }
 
 collect_links() {
-  local skill_directory skill_name
+  local skill_directory skill_name agent_file
 
   [[ -f "$repository_directory/home/CLAUDE.md" ]] || fail "Missing $repository_directory/home/CLAUDE.md"
   [[ -d "$skills_source_directory" ]] || fail "Missing $skills_source_directory"
@@ -46,6 +48,14 @@ collect_links() {
     [[ "$skill_name" != "synced" ]] || fail "'synced' is reserved for skills managed by Claude"
     [[ -f "$skill_directory/SKILL.md" ]] || fail "$skill_directory has no SKILL.md"
     add_link "$skill_directory" "$skills_target_directory/$skill_name"
+  done
+
+  # agents/ is optional; only its .md files are agents, so a LICENSE or notes file stays put.
+  [[ -d "$agents_source_directory" ]] || return 0
+  [[ ! -L "$agents_target_directory" ]] || fail "$agents_target_directory is a symlink; expected a real directory"
+  for agent_file in "$agents_source_directory"/*.md; do
+    [[ -f "$agent_file" ]] || continue
+    add_link "$agent_file" "$agents_target_directory/$(basename "$agent_file")"
   done
 }
 
@@ -150,6 +160,7 @@ create_links() {
   local index
 
   mkdir -p "$skills_target_directory"
+  [[ ! -d "$agents_source_directory" ]] || mkdir -p "$agents_target_directory"
   for index in "${!link_targets[@]}"; do
     if is_linked_to "${link_targets[$index]}" "${link_sources[$index]}"; then
       printf 'OK       %s\n' "${link_targets[$index]}"
@@ -160,13 +171,15 @@ create_links() {
   done
 }
 
+# Usage: remove_stale_links <target directory> <source directory>
 remove_stale_links() {
-  local link
+  local link target_directory="$1" source_directory="$2"
 
-  for link in "$skills_target_directory"/*; do
+  [[ -d "$target_directory" ]] || return 0
+  for link in "$target_directory"/*; do
     if [[ ! -L "$link" || -e "$link" ]]; then continue; fi
     # Only links into this repo are ours to remove.
-    [[ "$(readlink "$link")" == "$skills_source_directory"/* ]] || continue
+    [[ "$(readlink "$link")" == "$source_directory"/* ]] || continue
     rm "$link"
     printf 'REMOVED  %s\n' "$link"
   done
@@ -177,6 +190,7 @@ check_conflicts
 check_settings
 check_font
 create_links
-remove_stale_links
+remove_stale_links "$skills_target_directory" "$skills_source_directory"
+remove_stale_links "$agents_target_directory" "$agents_source_directory"
 configure_statusline
 install_font

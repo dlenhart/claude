@@ -9,19 +9,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import lint_skills
 
 VALID_FRONTMATTER = "name: alpha\ndescription: Does things. Use when testing."
+VALID_AGENT_FRONTMATTER = (
+    "name: reviewer\ndescription: Reviews things. Use when testing.\ntools: Read, Grep\nmodel: haiku"
+)
 
 
 class LintSkillsTest(unittest.TestCase):
     def setUp(self):
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
-        self.skills = Path(temporary_directory.name).resolve() / "skills"
+        root = Path(temporary_directory.name).resolve()
+        self.skills = root / "skills"
+        self.agents = root / "agents"
         self.skill = self.skills / "alpha"
         self.skill.mkdir(parents=True)
+        self.agent = self.agents / "reviewer.md"
 
     def lint(self, frontmatter=VALID_FRONTMATTER, body="Instructions.\n"):
         self.write(f"---\n{frontmatter}\n---\n{body}")
         return [f"{f.severity} {f.message}" for f in lint_skills.lint_skill(self.skill)]
+
+    def lint_agent(self, frontmatter=VALID_AGENT_FRONTMATTER, body="Instructions.\n"):
+        self.agents.mkdir(exist_ok=True)
+        self.agent.write_text(f"---\n{frontmatter}\n---\n{body}", encoding="utf-8")
+        return [f"{f.severity} {f.message}" for f in lint_skills.lint_agent(self.agent)]
 
     def write(self, content):
         (self.skill / "SKILL.md").write_text(content, encoding="utf-8")
@@ -38,7 +49,7 @@ class LintSkillsTest(unittest.TestCase):
     def run_main(self, *arguments):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            exit_code = lint_skills.main(list(arguments), self.skills)
+            exit_code = lint_skills.main(list(arguments), self.skills, self.agents)
         return exit_code, output.getvalue()
 
     def test_valid_skill(self):
@@ -238,7 +249,7 @@ class LintSkillsTest(unittest.TestCase):
         self.lint(body="")
         exit_code, output = self.run_main()
         self.assertEqual(exit_code, 1)
-        self.assertIn("1 skill checked: 1 error, 0 warnings", output)
+        self.assertIn("1 skill, 0 agents checked: 1 error, 0 warnings", output)
 
     def test_main_paths(self):
         self.lint()
@@ -254,6 +265,62 @@ class LintSkillsTest(unittest.TestCase):
         self.assertEqual(self.run_main()[0], 0)
         (self.skills / ".hidden").rmdir()
         self.skills.rmdir()
+        self.assertEqual(self.run_main()[0], 2)
+
+    def test_valid_agent(self):
+        self.assertEqual(self.lint_agent(), [])
+
+    def test_agent_tools_as_list(self):
+        frontmatter = VALID_AGENT_FRONTMATTER.replace("tools: Read, Grep", "tools: [Read, Grep]")
+        self.assertEqual(self.lint_agent(frontmatter), [])
+        frontmatter = VALID_AGENT_FRONTMATTER.replace("tools: Read, Grep", "tools: []")
+        self.assert_single(self.lint_agent(frontmatter), "ERROR", "'tools'")
+
+    def test_agent_requires_tools_and_model(self):
+        for field in ("tools", "model"):
+            with self.subTest(field):
+                frontmatter = "\n".join(
+                    line for line in VALID_AGENT_FRONTMATTER.splitlines()
+                    if not line.startswith(field)
+                )
+                self.assert_single(self.lint_agent(frontmatter), "ERROR", f"'{field}'")
+
+    def test_agent_name_must_match_file(self):
+        frontmatter = VALID_AGENT_FRONTMATTER.replace("name: reviewer", "name: other")
+        self.assert_single(self.lint_agent(frontmatter), "ERROR", "match its file name 'reviewer.md'")
+
+    def test_agent_keys(self):
+        self.assertEqual(self.lint_agent(VALID_AGENT_FRONTMATTER + "\ndisallowedTools: Bash"), [])
+        findings = self.lint_agent(VALID_AGENT_FRONTMATTER + "\nargument-hint: x")
+        self.assert_single(findings, "WARNING", "'argument-hint'")
+
+    def test_agent_parse_errors_and_empty_body(self):
+        self.agents.mkdir()
+        self.agent.write_text("No frontmatter\n", encoding="utf-8")
+        findings = [f.message for f in lint_skills.lint_agent(self.agent)]
+        self.assertEqual(len(findings), 1)
+        self.assertIn("must start with frontmatter", findings[0])
+        self.assert_single(self.lint_agent(body=" \n"), "ERROR", "body is empty")
+
+    def test_main_lints_agents(self):
+        self.lint()
+        self.lint_agent()
+        (self.agents / "LICENSE").write_text("not an agent", encoding="utf-8")
+        exit_code, output = self.run_main()
+        self.assertEqual(exit_code, 0)
+        self.assertIn("1 skill, 1 agent checked", output)
+        self.lint_agent("name: reviewer\ndescription: Use when testing.")
+        exit_code, output = self.run_main(str(self.agent))
+        self.assertEqual(exit_code, 1)
+        self.assertIn("0 skills, 1 agent checked: 2 errors", output)
+
+    def test_main_rejects_non_agent_file(self):
+        (self.skills / "notes.txt").touch()
+        self.assertEqual(self.run_main(str(self.skills / "notes.txt"))[0], 2)
+
+    def test_main_agents_path_is_not_a_directory(self):
+        self.lint()
+        self.agents.touch()
         self.assertEqual(self.run_main()[0], 2)
 
 

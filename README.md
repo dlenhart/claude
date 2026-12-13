@@ -7,9 +7,10 @@ Various Claude files and skills
 |---|---|
 | `home/CLAUDE.md` | Global Claude Code instructions, linked to `~/.claude/CLAUDE.md` |
 | `skills/` | Skills, each linked to `~/.claude/skills/<name>` |
+| `agents/` | Subagents, each linked to `~/.claude/agents/<name>.md` |
 | `statusline/` | Claude Code statusline, enabled through `~/.claude/settings.json` |
 | `install.sh` | Creates the links above, enables the statusline, and installs the font on macOS |
-| `lint_skills.py` | Validates the skills |
+| `lint_skills.py` | Validates the skills and agents |
 | `requirements-dev.txt` | Python dependencies for the linter |
 | `tests/` | Tests for the installer, linter and statusline |
 | `docs/` | Design specs and implementation plans; not installed |
@@ -20,11 +21,25 @@ Various Claude files and skills
 | Skill | Purpose | Triggers |
 |---|---|---|
 | `plan-architecture` | Plans the structure of new software before any code is written: compares architectures, justifies each pattern, stress-tests the design, and records it as an overview and ADRs in the project's `docs/architecture/` | Automatically for new software or a major subsystem, or with `/plan-architecture` |
-| `prepare-commit` | Reviews uncommitted changes, runs the project's checks, groups the work into logical commits, and commits it unless something is blocking; never pushes | Only with `/prepare-commit` |
+| `prepare-commit` | Reviews uncommitted changes through the `diff-reviewer` and `docs-drift-checker` agents plus its own mechanical checks, runs the project's checks, groups the work into logical commits, and commits it unless something is blocking; never pushes. A WILL BREAK finding or documentation drift that a CLAUDE.md rule requires fixing blocks the commit | Only with `/prepare-commit` |
+| `review-architecture` | Sends existing code to the `architecture-reviewer` agent and reports its findings, ranked must, should, and could, with a recommendation of where to start; never edits code | Only with `/review-architecture [path ...] [focus]` |
 
 ### Agents
 
-None yet. `install.sh` does not install agents.
+Subagents run in their own context with only the tools and model their frontmatter names. You do
+not invoke them directly: a skill dispatches them, or you ask Claude to use one by name.
+
+| Agent | Tools | Model | Purpose | Dispatched by |
+|---|---|---|---|---|
+| `diff-reviewer` | Read, Grep, Glob | opus | Reviews a diff, tries to disprove each suspicion, and returns findings tiered WILL BREAK, WILL COST, WILL ROT, and NIT, with a `SHIP` / `SHIP WITH FIXES` / `DO NOT SHIP` verdict | `prepare-commit` |
+| `docs-drift-checker` | Read, Grep, Glob | haiku | Reports documentation the diff left stale, missing, or wrong, and the CLAUDE.md rule that requires it, if any; never edits or invents commands | `prepare-commit` |
+| `architecture-reviewer` | Read, Grep, Glob | opus | Inventories every unit in scope, maps responsibilities and dependencies, and reports layering, boundary, and pattern findings checked on disk | `review-architecture` |
+
+The agents' review techniques are adapted from
+[awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) by
+VoltAgent (MIT): the tiers, disproving pass, and verdict from `surgeon-reviewer`; the no-invention
+rules from `docs-drift-editor`; and the coverage check from `ponder-auditor`. The prompts are
+written fresh, not copied.
 
 ## Install
 
@@ -36,7 +51,9 @@ Requires `jq`, and on macOS, Homebrew if the font is not installed yet. Supports
 files that are already linked take effect without rerunning it.
 
 - Existing files, or links that point elsewhere, are reported as conflicts and nothing is changed.
-- Dangling links in `~/.claude/skills` that point into this repo's `skills/` are removed.
+- Each `agents/*.md` file is linked into `~/.claude/agents`. Other files in `agents/` are not, and a
+  repo without `agents/` installs no agents.
+- Dangling links in `~/.claude/skills` and `~/.claude/agents` that point into this repo are removed.
 - The `statusLine` entry in `~/.claude/settings.json` is set to this repo's script. The file is
   backed up before it is changed, and other settings are kept. Invalid JSON or a different
   `statusLine` stops the install before anything is changed.
@@ -78,22 +95,34 @@ under the MIT license in `statusline/LICENSE`.
 4. Run `./install.sh`.
 5. Add the skill to the [Skills](#skills) section above.
 
-## Lint skills
+## Add an agent
+
+1. Create `agents/<name>.md`, with `name`, `description`, `tools`, and `model` in its frontmatter.
+   The linter requires `tools` and `model`, so no agent gets every tool or inherits a model by
+   accident. Give reviewers read-only tools.
+2. Have a skill dispatch it, or put a thin skill in front of it to give it a slash command.
+3. Run `./lint_skills.py`.
+4. Run `./install.sh`.
+5. Add the agent to the [Agents](#agents) section above.
+
+## Lint skills and agents
 
 Requires Python 3.9 or newer and PyYAML:
 
 ```
 python3 -m pip install -r requirements-dev.txt
-./lint_skills.py                  # every skill in skills/
+./lint_skills.py                  # every skill in skills/ and agent in agents/
 ./lint_skills.py skills/<name>    # one skill
+./lint_skills.py agents/<name>.md # one agent
 ./lint_skills.py --strict         # warnings fail too
 ```
 
-Exits with 0 if the skills pass, 1 if problems are found, and 2 if the linter cannot run.
+Exits with 0 if everything passes, 1 if problems are found, and 2 if the linter cannot run.
 Skills may link to files in other skills, but not to anything else outside their own folder.
 The linter also warns when a skill strays from the layout: a file at the skill root other than
 `SKILL.md`, a folder other than `commands/`, `scripts/`, `hooks/` or `templates/`, or a script outside
-`scripts/` or `hooks/`.
+`scripts/` or `hooks/`. Agents are checked for their required frontmatter, a name that matches the
+file name, a description that says when to use them, and a body.
 
 ## Run the tests
 

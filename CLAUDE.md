@@ -25,3 +25,11 @@ skills/<name>/
 - **Scripts get tests** in `tests/test_<name>.sh` (or `.py`); prose in `commands/` is verified manually
 - **Enforced by the linter**: `./lint_skills.py` warns on files at the skill root other than `SKILL.md`, folders outside this layout, and scripts outside `scripts/` or `hooks/`; `--strict` makes those failures
 - **New folder kinds**: if a skill needs something that fits none of these folders, raise it before adding a folder, and update this section, `LAYOUT_DIRECTORIES` in `lint_skills.py`, and `README.md` together
+
+## Agent Layout
+Each subagent is one file, `agents/<name>.md`, linked into `~/.claude/agents/` by `install.sh`.
+
+- **State tools and model explicitly**: the linter requires both; reviewers get read-only tools and no `Bash`
+- **Fixed output format**: an agent reports to the skill that dispatched it, so its report starts with a parseable status line (e.g. `VERDICT:`) and has fixed sections
+- **Facts in, not opinions**: the dispatching skill passes paths, diffs, and intent, never its own view of the code
+- **Invoked by skills**: an agent a user should start by hand gets a thin skill in front of it for a slash command

@@ -43,7 +43,30 @@ say so and continue.
 
 ## 2. Look for problems
 
-Review only what changed. Read surrounding code where the diff is unclear.
+Review only what changed. Two read-only agents review the diff in fresh contexts while you do the
+mechanical checks. A reviewer that did not write the change is not biased by why it was written.
+
+### Dispatch the reviewers
+
+In one turn, dispatch both agents with the absolute repository root and the full diff from step 1,
+with untracked files shown as added files. Give `diff-reviewer` the intent too: the user's focus, or
+what they said the change is for, and the branch name. Pass facts only, never your own view of the
+code. If the diff is over about 2,000 lines, split it by top-level folder and dispatch one
+`diff-reviewer` per part, all in the same turn.
+
+| Agent | Result | Becomes |
+|---|---|---|
+| `diff-reviewer` | WILL BREAK | Blocking |
+| `diff-reviewer` | WILL COST, WILL ROT, NIT | Worth a look, labeled with its tier |
+| `diff-reviewer` | Pre-existing | Reported separately; never blocking |
+| `docs-drift-checker` | DRIFT with a `RULE:` other than `none` | Blocking |
+| `docs-drift-checker` | DRIFT with `RULE: none` | Worth a look |
+
+If an agent type is not available, returns `NOT REVIEWED` or `NOT CHECKED`, or returns a report
+without its `VERDICT:` or `STATUS:` line, treat it as blocking: the review did not run. Tell the user
+to run `./install.sh` from their Claude config repo if the agent is missing.
+
+### Check the rest yourself
 
 **Blocking**
 
@@ -51,21 +74,20 @@ Review only what changed. Read surrounding code where the diff is unclear.
 - Conflict markers
 - Code that does not parse, or a failing test or linter
 - A new file that committed code needs but that is ignored by Git
-- A violated rule in CLAUDE.md or the project's own contribution rules, such as a required README
-  update that is missing
+- A violated rule in CLAUDE.md or the project's own contribution rules, other than the
+  documentation rules `docs-drift-checker` covers
 
 **Worth a look**
 
 - Debug output, commented-out code, skipped or focused tests, temporary hacks
-- Logic changed without a test
-- Documentation, examples, or comments that no longer match
 - Changes unrelated to the rest, including formatting noise
 - Absolute personal paths, machine-specific settings, large or generated files
 - Dependency changes without the matching lockfile change
 - Lost executable bits, or a deleted or renamed file that is still referenced
 
 Cite `file:line` for each. Say what goes wrong, not just which rule it breaks. Do not pad the list:
-no findings is a valid result.
+no findings is a valid result. When you and an agent report the same problem, keep one entry at the
+higher severity.
 
 ## 3. Run the checks
 
@@ -128,7 +150,8 @@ Lead with the outcome: **committed**, **not committed**, or **partly committed**
 
 Then give:
 
-1. Problems, blocking first
+1. The `diff-reviewer` verdict, then problems, blocking first, each with its tier when an agent
+   found it. Show every finding, NITs included, and pre-existing problems last
 2. Checks run, with results, and checks skipped
 3. Each commit made: hash, message, and files. If blocked, the commits that were planned
 4. Files left out, and why

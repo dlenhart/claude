@@ -38,12 +38,13 @@ begin() {
   # Spaces in the paths exercise quoting.
   repository="$test_root/$1/my repo"
   home="$test_root/$1/my home"
-  mkdir -p "$repository/home" "$repository/statusline" "$repository/skills/alpha" "$home"
+  mkdir -p "$repository/home" "$repository/statusline" "$repository/skills/alpha" "$repository/agents" "$home"
   cp "$project_directory/install.sh" "$repository/"
   settings="$home/.claude/settings.json"
   cp "$project_directory/statusline/statusline.sh" "$repository/statusline/"
   echo rules >"$repository/home/CLAUDE.md"
   echo skill >"$repository/skills/alpha/SKILL.md"
+  echo agent >"$repository/agents/reviewer.md"
 }
 end() { printf 'PASS: %s\n' "$current_test"; }
 
@@ -51,6 +52,47 @@ begin fresh_install
 assert_succeeds
 assert_link "$home/.claude/CLAUDE.md" "$repository/home/CLAUDE.md"
 assert_link "$home/.claude/skills/alpha" "$repository/skills/alpha"
+assert_link "$home/.claude/agents/reviewer.md" "$repository/agents/reviewer.md"
+end
+
+begin only_markdown_files_are_agents
+echo license >"$repository/agents/LICENSE"
+assert_succeeds
+assert_absent "$home/.claude/agents/LICENSE"
+end
+
+begin missing_agents_directory_is_allowed
+rm -r "$repository/agents"
+assert_succeeds
+assert_link "$home/.claude/skills/alpha" "$repository/skills/alpha"
+assert_absent "$home/.claude/agents"
+end
+
+begin agent_conflict_changes_nothing
+mkdir -p "$home/.claude/agents"
+echo mine >"$home/.claude/agents/reviewer.md"
+assert_fails
+[[ "$(cat "$home/.claude/agents/reviewer.md")" == mine ]] || fail "existing agent was altered"
+assert_absent "$home/.claude/CLAUDE.md"
+end
+
+begin only_own_stale_agent_links_are_removed
+assert_succeeds
+echo private >"$home/.claude/agents/private.md"
+ln -s /elsewhere "$home/.claude/agents/foreign.md"
+rm "$repository/agents/reviewer.md"
+assert_succeeds
+assert_absent "$home/.claude/agents/reviewer.md"
+assert_link "$home/.claude/agents/foreign.md" /elsewhere
+[[ -f "$home/.claude/agents/private.md" ]] || fail "private agent was removed"
+end
+
+begin linked_agents_directory_is_rejected
+mkdir "$home/.claude" "$home/elsewhere"
+ln -s "$home/elsewhere" "$home/.claude/agents"
+assert_fails
+assert_absent "$home/elsewhere/reviewer.md"
+assert_absent "$home/.claude/CLAUDE.md"
 end
 
 begin rerun_creates_no_nested_links
