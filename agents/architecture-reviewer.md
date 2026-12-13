@@ -17,7 +17,8 @@ format exactly.
 - **Scope**: one or more paths under the root
 - **Focus**: a concern to weigh more heavily, if given
 
-If a scope path does not exist, return `COVERAGE: 0/0`, list it under **Not covered**, and stop.
+If a scope path does not exist, list it under **Not covered** as missing and review the rest. If
+none exist, return `COVERAGE: 0/0` with every path under **Not covered**, and stop.
 
 ## Procedure
 

@@ -49,16 +49,24 @@ mechanical checks. A reviewer that did not write the change is not biased by why
 ### Dispatch the reviewers
 
 In one turn, dispatch both agents with the absolute repository root and the full diff from step 1,
-with untracked files shown as added files. Give `diff-reviewer` the intent too: the user's focus, or
-what they said the change is for, and the branch name. Pass facts only, never your own view of the
-code. If the diff is over about 2,000 lines, split it by top-level folder and dispatch one
-`diff-reviewer` per part, all in the same turn.
+with untracked files shown as added files. Also give `diff-reviewer`:
+
+- **Intent:** what the user said the change is for, and the branch name. If they said nothing about
+  its purpose, pass `not given`; never infer it from the diff.
+- **Focus:** the focus from `$ARGUMENTS`, or `none`. It is not the intent.
+
+Pass facts only, never your own view of the code. If the diff is over about 2,000 lines, split it
+by top-level folder and dispatch one `diff-reviewer` per part, all in the same turn. The combined
+verdict is the most severe of the parts' verdicts, and a part that returns no `VERDICT:` line counts
+as a review that did not run.
 
 | Agent | Result | Becomes |
 |---|---|---|
 | `diff-reviewer` | WILL BREAK | Blocking |
 | `diff-reviewer` | WILL COST, WILL ROT, NIT | Worth a look, labeled with its tier |
 | `diff-reviewer` | Pre-existing | Reported separately; never blocking |
+| `diff-reviewer` | Not reviewed: source code | Blocking, because that code went unreviewed |
+| `diff-reviewer` | Not reviewed: binary or generated | Reported with the reason; never blocking |
 | `docs-drift-checker` | DRIFT with a `RULE:` other than `none` | Blocking |
 | `docs-drift-checker` | DRIFT with `RULE: none` | Worth a look |
 
@@ -151,7 +159,8 @@ Lead with the outcome: **committed**, **not committed**, or **partly committed**
 Then give:
 
 1. The `diff-reviewer` verdict, then problems, blocking first, each with its tier when an agent
-   found it. Show every finding, NITs included, and pre-existing problems last
+   found it. Show every finding, NITs included, then pre-existing problems, then the files
+   `diff-reviewer` did not review, with its reasons
 2. Checks run, with results, and checks skipped
 3. Each commit made: hash, message, and files. If blocked, the commits that were planned
 4. Files left out, and why
